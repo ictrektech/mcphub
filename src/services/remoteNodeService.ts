@@ -8,6 +8,8 @@ export class RemoteNodeError extends Error {
   constructor(
     message: string,
     readonly status: number = 502,
+    /** Stable machine-readable reason, echoed by `fail()` when present. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'RemoteNodeError';

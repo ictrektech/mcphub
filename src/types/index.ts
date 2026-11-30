@@ -564,6 +564,14 @@ export interface ServerConfig {
   dataPlaneTokenEnv?: string;
   dataPlaneNodeId?: string;
   dataPlaneNodeName?: string;
+  /**
+   * Credential-store key for a per-deployment data-plane token
+   * (`<nodeId>:<serverName>`). Written only by the V-Scheduler deploy path and
+   * resolved from node-secrets at connect time, so the token itself never
+   * reaches the persisted server config or `/api/servers`. When present it
+   * takes precedence over the per-node credential above.
+   */
+  dataPlaneCredentialKey?: string;
   enabled?: boolean; // Flag to enable/disable the server
   owner?: string; // Owner of the server, defaults to 'admin' user
   // Per-server visibility for non-admin users.

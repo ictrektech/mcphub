@@ -35,6 +35,8 @@ interface DeployedServer {
   url: string | null;
   enabled: boolean;
   deploymentId: string | null;
+  /** 'verified' when the deploy probe proved the bearer contract holds. */
+  auth?: 'verified' | 'skipped';
 }
 
 interface ApiResult<T> {
@@ -47,7 +49,27 @@ const emptyForm = {
   id: '', name: '', address: '', hostname: '', arch: '', gpuModel: '', profile: '', enabled: true,
 };
 
-const emptyDeployForm = { name: '', image: '', port: '3000', public: false };
+// Shown in the deploy form and quoted by the backend's rejection message.
+// Kept in sync with docs/features/node-deployment-auth.mdx.
+const DEPLOY_AUTH_SNIPPET = `const cfg = JSON.parse(Buffer.from(process.env.V_SCHEDULER_BACKEND_CONFIG_B64 || 'e30=', 'base64'));
+const TOKEN = cfg.mcphub?.auth?.token || '';
+
+// Every /mcp request must carry: Authorization: Bearer <TOKEN>
+app.use('/mcp', (req, res, next) => {
+  const got = (req.headers.authorization || '').replace(/^Bearer\\s+/i, '');
+  const ok = TOKEN.length > 0 && got.length === TOKEN.length &&
+    timingSafeEqual(Buffer.from(got), Buffer.from(TOKEN));
+  if (!ok) return res.status(401).json({ error: 'unauthorized' });
+  next();
+});`;
+
+const emptyDeployForm = {
+  name: '',
+  image: '',
+  port: '3000',
+  public: false,
+  allowUnauthenticated: false,
+};
 
 const RemoteNodesPage: React.FC = () => {
   const { t } = useTranslation();
@@ -63,7 +85,7 @@ const RemoteNodesPage: React.FC = () => {
   const [discovering, setDiscovering] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [deployed, setDeployed] = useState<Record<string, DeployedServer[]>>({});
-  const [deployForm, setDeployForm] = useState<Record<string, { name: string; image: string; port: string; public: boolean }>>({});
+  const [deployForm, setDeployForm] = useState<Record<string, typeof emptyDeployForm>>({});
   const [deploying, setDeploying] = useState<Record<string, boolean>>({});
   const [lifecycleLoading, setLifecycleLoading] = useState<Record<string, string>>({});
 
@@ -113,6 +135,7 @@ const RemoteNodesPage: React.FC = () => {
         image: entry.image.trim(),
         containerPort: Number(entry.port) || 3000,
         ...(entry.public ? { visibility: 'public' } : {}),
+        ...(entry.allowUnauthenticated ? { allowUnauthenticated: true } : {}),
       },
     );
     if (result.success) {
@@ -275,7 +298,14 @@ const RemoteNodesPage: React.FC = () => {
         </button>
       </div>
 
-      {error && <div className="hub-card mb-4 p-3 text-[13px]" style={{ color: 'var(--hub-err)' }}>{error}</div>}
+      {error && (
+        <div
+          className="hub-card mb-4 p-3 text-[13px]"
+          style={{ color: 'var(--hub-err)', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}
+        >
+          {error}
+        </div>
+      )}
       {notice && <div className="hub-card mb-4 p-3 text-[13px]">{notice}</div>}
 
       {discovered && (
@@ -364,6 +394,15 @@ const RemoteNodesPage: React.FC = () => {
                 <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--hub-border)' }}>
                   <h3 className="text-[13px] font-medium mb-2 mt-4">{t('remoteNodes.deployTitle')}</h3>
                   <p className="hub-sub mb-2">{t('remoteNodes.deployHint')}</p>
+                  <details className="mb-3 text-[12px]">
+                    <summary className="cursor-pointer">{t('remoteNodes.deployAuthTitle')}</summary>
+                    <p className="hub-sub mt-1">{t('remoteNodes.deployAuthHint')}</p>
+                    <div className="hub-sub mt-1">{t('remoteNodes.deployAuthSnippet')}</div>
+                    <pre
+                      className="mt-1 p-2 rounded overflow-x-auto text-[11px]"
+                      style={{ background: 'var(--hub-bg-alt, rgba(127,127,127,0.08))' }}
+                    >{DEPLOY_AUTH_SNIPPET}</pre>
+                  </details>
                   <div className="flex flex-wrap items-end gap-2 mb-3">
                     <input
                       className="hub-input w-44"
@@ -402,6 +441,20 @@ const RemoteNodesPage: React.FC = () => {
                       />
                       {t('remoteNodes.deployPublic')}
                     </label>
+                    <label className="flex items-center gap-1 text-[12px]" style={{ color: 'var(--hub-err)' }}>
+                      <input
+                        type="checkbox"
+                        checked={(deployForm[node.id] ?? emptyDeployForm).allowUnauthenticated}
+                        onChange={(event) => setDeployForm((current) => ({
+                          ...current,
+                          [node.id]: {
+                            ...(current[node.id] ?? emptyDeployForm),
+                            allowUnauthenticated: event.target.checked,
+                          },
+                        }))}
+                      />
+                      {t('remoteNodes.deployAllowUnauthenticated')}
+                    </label>
                     <button
                       className="hub-btn primary sm"
                       disabled={deploying[node.id]}
@@ -410,6 +463,11 @@ const RemoteNodesPage: React.FC = () => {
                       {deploying[node.id] ? t('remoteNodes.deploying') : t('remoteNodes.deploy')}
                     </button>
                   </div>
+                  {(deployForm[node.id] ?? emptyDeployForm).allowUnauthenticated && (
+                    <p className="hub-sub mb-2" style={{ color: 'var(--hub-err)' }}>
+                      {t('remoteNodes.deployAllowUnauthenticatedHint')}
+                    </p>
+                  )}
                   {(deployed[node.id] ?? []).length === 0 ? (
                     <p className="hub-sub mb-3">{t('remoteNodes.deployedEmpty')}</p>
                   ) : (
@@ -423,6 +481,9 @@ const RemoteNodesPage: React.FC = () => {
                               <span className="hub-badge">
                                 {server.enabled ? t('remoteNodes.deployedEnabled') : t('remoteNodes.deployedPaused')}
                               </span>
+                              {server.auth === 'verified' && (
+                                <span className="hub-badge">{t('remoteNodes.deployedAuthVerified')}</span>
+                              )}
                             </div>
                           </div>
                           <div className="flex gap-1 flex-shrink-0">

@@ -32,6 +32,7 @@
               "features/mcp-apps",
               "features/oauth",
               "features/authentication",
+              "features/node-deployment-auth",
               "features/monitoring",
               "features/cli"
             ]
@@ -81,6 +82,7 @@
               "zh/features/mcp-apps",
               "zh/features/oauth",
               "zh/features/authentication",
+              "zh/features/node-deployment-auth",
               "zh/features/monitoring",
               "zh/features/cli"
             ]

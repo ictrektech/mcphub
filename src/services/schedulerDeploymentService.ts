@@ -42,6 +42,14 @@ export interface DeployInput {
   image: string;
   containerPort: number;
   hostPort?: number;
+  /** Opaque JSON the scheduler base64-encodes into
+   * `V_SCHEDULER_BACKEND_CONFIG_B64` for the container. This is the only
+   * channel that carries our data-plane credential into the service: the
+   * deployment API accepts no env, mounts or commands. Note that the scheduler
+   * echoes `config` back in deployment queries (verified on the live
+   * controller), so a VOS administrator can read it. It protects the node
+   * port from other callers, not the secret from the platform operator. */
+  config?: Record<string, unknown>;
 }
 
 const POLL_INTERVAL_MS = Math.max(
@@ -137,6 +145,7 @@ export const deployToScheduler = async (
       image: input.image,
       container_port: input.containerPort,
       ...(input.hostPort ? { host_port: input.hostPort } : {}),
+      ...(input.config && Object.keys(input.config).length > 0 ? { config: input.config } : {}),
     }),
   });
   const id: string | undefined = created?.id;

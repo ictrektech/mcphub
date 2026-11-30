@@ -1,6 +1,6 @@
 import { replaceEnvVars } from '../config/index.js';
 import { getUserDao } from '../dao/index.js';
-import { resolveDataPlaneToken } from './nodeCredentialStore.js';
+import { getStoredCredential, resolveDataPlaneToken } from './nodeCredentialStore.js';
 import { hasCredentialTemplate } from '../utils/credentialTemplate.js';
 import type { ServerConfig } from '../types/index.js';
 
@@ -8,11 +8,26 @@ import type { ServerConfig } from '../types/index.js';
 const dataPlaneSecretEnv = async (
   config: ServerConfig,
 ): Promise<Record<string, string>> => {
+  // A per-deployment credential is narrower than the per-node one: one token
+  // per deployed service instead of one token shared by every service on the
+  // node. Never fall back to the node token when the deployment key is set,
+  // otherwise a stale/missing deployment credential would silently
+  // authenticate as the node.
+  if (config.dataPlaneCredentialKey) return {};
   if (!config.dataPlaneTokenEnv || !config.dataPlaneNodeId) return {};
   const token = await resolveDataPlaneToken({
     id: config.dataPlaneNodeId,
     name: config.dataPlaneNodeName,
   });
+  return token ? { [config.dataPlaneTokenEnv]: token } : {};
+};
+
+/** Per-deployment token written by the deploy path (node-secrets, 0600). */
+const deploymentSecretEnv = async (
+  config: ServerConfig,
+): Promise<Record<string, string>> => {
+  if (!config.dataPlaneTokenEnv || !config.dataPlaneCredentialKey) return {};
+  const token = await getStoredCredential(config.dataPlaneCredentialKey);
   return token ? { [config.dataPlaneTokenEnv]: token } : {};
 };
 
@@ -26,6 +41,7 @@ export const getServerEnvironment = async (
   return {
     ...(source as Record<string, string>),
     ...(trusted ? await dataPlaneSecretEnv(config) : {}),
+    ...(trusted ? await deploymentSecretEnv(config) : {}),
     ...(hasCredentialTemplate(config) ? config.env : replaceEnvVars(config.env || {}, source)),
   };
 };

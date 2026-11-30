@@ -6,7 +6,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import config from '../config/index.js';
-import type { NodeLinkServerView, NodeOpsServerSummary, RemoteNodeConfig, ServerVisibility } from '../types/index.js';
+import type {
+  NodeLinkServerView,
+  NodeOpsServerSummary,
+  RemoteNodeConfig,
+  ServerConfig,
+  ServerVisibility,
+} from '../types/index.js';
 import { logger } from '../utils/logger.js';
 import {
   RemoteNodeError,
@@ -46,6 +52,16 @@ import {
   removeDeployment,
   setDeploymentState,
 } from '../services/schedulerDeploymentService.js';
+import {
+  deleteDeploymentToken,
+  deploymentConfigFor,
+  deploymentCredentialKey,
+  deploymentTokenEnvName,
+  issueDeploymentToken,
+  probeDeploymentAuth,
+  remediationMessage,
+  storeDeploymentToken,
+} from '../services/deploymentAuthService.js';
 
 /** VOS dashboard requests carry the user token in x-vos-token; accept Bearer too. */
 const vosTokenFromRequest = (req: Request): string => {
@@ -57,7 +73,11 @@ const vosTokenFromRequest = (req: Request): string => {
 
 const fail = (res: Response, error: unknown): void => {
   if (error instanceof RemoteNodeError) {
-    res.status(error.status).json({ success: false, message: error.message });
+    res.status(error.status).json({
+      success: false,
+      ...(error.code ? { code: error.code } : {}),
+      message: error.message,
+    });
     return;
   }
   logger.error('Remote node operation failed', { error });
@@ -739,6 +759,10 @@ export const deployNodeServer = async (req: Request, res: Response): Promise<voi
       body.visibility === 'public' || body.visibility === 'group'
         ? (body.visibility as ServerVisibility)
         : undefined;
+    // Escape hatch for a service that knowingly does not implement the bearer
+    // contract. The deployment is audited and registered without credentials,
+    // so the exposure is explicit instead of silent.
+    const allowUnauthenticated = body.allowUnauthenticated === true;
 
     // Profile correspondence: deploy onto the node, so the service runs on the
     // node's own profile compute. The target profile comes from the whitelist.
@@ -773,6 +797,10 @@ export const deployNodeServer = async (req: Request, res: Response): Promise<voi
     const requestKey = `mcphub-${node.id}-${name}-${Date.now().toString(36)}`
       .replace(/[^A-Za-z0-9._-]/g, '-')
       .slice(0, 64);
+    // One credential per deployment. It travels to the container inside the
+    // scheduler's `config` blob (the only channel the deployment API offers)
+    // and stays in node-secrets on this side, never in the server config.
+    const deploymentToken = allowUnauthenticated ? null : issueDeploymentToken();
 
     await ensureDeploymentAccess(userToken, appId, target, repository);
 
@@ -805,10 +833,80 @@ export const deployNodeServer = async (req: Request, res: Response): Promise<voi
       target,
       image,
       containerPort,
+      ...(deploymentToken
+        ? {
+            config: deploymentConfigFor({
+              token: deploymentToken,
+              service: name,
+              nodeId: node.id,
+            }),
+          }
+        : {}),
     });
     const endpoint = deployment.endpoint;
     if (!endpoint) throw new RemoteNodeError('Deployment is running but returned no endpoint', 502);
     const url = `${endpoint.replace(/\/+$/, '')}${mcpPath.startsWith('/') ? mcpPath : `/${mcpPath}`}`;
+
+    // The container is up, so the endpoint is now reachable from this hub.
+    // Prove in both directions that only a bearer-authenticated caller gets in
+    // before registering anything. A service without a check is torn down
+    // again: leaving it running would expose an unauthenticated MCP endpoint
+    // on the node, and registering it would hide that fact behind the hub.
+    let authState: 'verified' | 'skipped' = 'skipped';
+    if (deploymentToken) {
+      const probe = await probeDeploymentAuth({
+        url,
+        token: deploymentToken,
+        attempts: 5,
+        intervalMs: 1_500,
+      });
+      if (!probe.verified) {
+        logger.warn('[deploy] deployment rejected: data-plane auth not verified', {
+          node: node.name,
+          name,
+          verdict: probe.verdict,
+          checks: probe.checks,
+        });
+        try {
+          await removeDeployment(userToken, deployment.id);
+        } catch (error) {
+          logger.error('[deploy] could not remove the rejected container; it may still be exposed', {
+            node: node.name,
+            name,
+            deploymentId: deployment.id,
+            reason: error instanceof Error ? error.message : String(error),
+          });
+        }
+        audit(req, 'node-ops.deploy-rejected', {
+          nodeId: node.id,
+          nodeName: node.name,
+          name,
+          verdict: probe.verdict,
+        });
+        throw new RemoteNodeError(
+          remediationMessage(probe, name),
+          422,
+          'deployment-auth-unverified',
+        );
+      }
+      await storeDeploymentToken(node.id, name, deploymentToken);
+      authState = 'verified';
+    }
+
+    // The credential reference is derived, not stored: the token lives in
+    // node-secrets and only the `${ENV}` placeholder reaches the persisted
+    // config, so `/api/servers` never shows it.
+    const tokenEnvName = deploymentTokenEnvName(node.id, name);
+    const deployOwner = ((req as any).user?.username as string | undefined)?.trim() || undefined;
+    const credentialFields = deploymentToken
+      ? {
+          headers: { Authorization: `Bearer \${${tokenEnvName}}` },
+          dataPlaneTokenEnv: tokenEnvName,
+          dataPlaneCredentialKey: deploymentCredentialKey(node.id, name),
+          dataPlaneNodeId: node.id,
+          dataPlaneNodeName: node.name,
+        }
+      : {};
 
     // Lazy import: mcpService pulls the openid-client dependency chain, which
     // some jest environments cannot parse at module load.
@@ -821,19 +919,39 @@ export const deployNodeServer = async (req: Request, res: Response): Promise<voi
       nodeName: node.name,
       nodeProfile: node.profile,
       deploymentId: deployment.id,
+      // Owner must be the deploying admin: the machine-credential environment
+      // resolver only injects secrets for an owner that exists and is an admin.
+      // The file DAO defaults the owner to 'admin', which VOS mode never
+      // provisions, so omitting this would silently drop the credential.
+      ...(deployOwner ? { owner: deployOwner } : {}),
       ...(visibility ? { visibility } : {}),
+      ...credentialFields,
     });
 
-    audit(req, 'node-ops.deploy', { nodeId: node.id, nodeName: node.name, image, endpoint });
+    audit(req, 'node-ops.deploy', {
+      nodeId: node.id,
+      nodeName: node.name,
+      image,
+      endpoint,
+      auth: authState,
+    });
     logger.info('[deploy] MCP server deployed and registered', {
       node: node.name,
       name,
       endpoint,
       url,
+      auth: authState,
     });
     res.json({
       success: true,
-      data: { name, endpoint, url, deploymentId: deployment.id, state: deployment.state },
+      data: {
+        name,
+        endpoint,
+        url,
+        deploymentId: deployment.id,
+        state: deployment.state,
+        auth: authState,
+      },
     });
   } catch (error) {
     fail(res, error);
@@ -848,6 +966,7 @@ const resolveDeploymentContext = async (req: Request): Promise<{
   serverName: string;
   deploymentId: string;
   node: RemoteNodeConfig;
+  config: ServerConfig;
 }> => {
   const node = getRemoteNodeInternal(req.params.id);
   const userToken = vosTokenFromRequest(req);
@@ -865,7 +984,7 @@ const resolveDeploymentContext = async (req: Request): Promise<{
       400,
     );
   }
-  return { userToken, serverName, deploymentId: config.deploymentId, node };
+  return { userToken, serverName, deploymentId: config.deploymentId, node, config };
 };
 
 /** Lists the MCP servers that were deployed onto this node via MCPHub
@@ -883,6 +1002,9 @@ export const listDeployedServers = async (req: Request, res: Response): Promise<
         enabled: server.enabled !== false,
         deploymentId: server.deploymentId ?? null,
         visibility: server.visibility ?? null,
+        // Derived, not persisted: only deployments registered with a
+        // credential reference went through the probe.
+        auth: server.dataPlaneCredentialKey ? 'verified' : 'skipped',
       }));
     res.json({ success: true, data: items });
   } catch (error) {
@@ -923,10 +1045,22 @@ export const startDeployedServer = async (req: Request, res: Response): Promise<
  * the local server record. */
 export const undeployNodeServer = async (req: Request, res: Response): Promise<void> => {
   try {
-    const { userToken, serverName, deploymentId, node } = await resolveDeploymentContext(req);
+    const { userToken, serverName, deploymentId, node, config } = await resolveDeploymentContext(req);
     await removeDeployment(userToken, deploymentId);
     const { removeServer } = await import('../services/mcpService.js');
     await removeServer(serverName);
+    // Drop the per-deployment secret together with the container, otherwise
+    // every undeploy leaves an orphan token behind in node-secrets.
+    if (config.dataPlaneCredentialKey) {
+      try {
+        await deleteCredential(config.dataPlaneCredentialKey);
+      } catch (error) {
+        logger.warn('[deploy] could not remove the deployment credential', {
+          serverName,
+          reason: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
     audit(req, 'node-ops.undeploy', { nodeId: node.id, serverName, deploymentId });
     res.json({ success: true, data: { name: serverName, undeployed: true } });
   } catch (error) {

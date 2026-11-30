@@ -124,6 +124,26 @@ describe('scheduler deployment service', () => {
     expect(mockFetch.mock.calls[1][0]).toContain('/backend-deployments/dep-1');
   });
 
+  it('forwards the deployment config blob verbatim', async () => {
+    mockFetch
+      .mockImplementationOnce(() => Promise.resolve(jsonOk({ id: 'dep-3', state: 'pending' })))
+      .mockImplementationOnce(() =>
+        Promise.resolve(jsonOk({ id: 'dep-3', state: 'running', endpoint: 'http://10.0.0.5:42400' })),
+      );
+    await deployToScheduler(TOKEN, {
+      appId: 'com.ictrek.mcphub',
+      requestKey: 'mcphub-node-orin-demo-config',
+      target: TARGET,
+      image: 'swr.example.com/ictrek/demo:arm64_v1',
+      containerPort: 8000,
+      config: { mcphub: { auth: { version: 1, token: 'secret-token' } } },
+    });
+
+    expect(JSON.parse(mockFetch.mock.calls[0][1].body).config).toEqual({
+      mcphub: { auth: { version: 1, token: 'secret-token' } },
+    });
+  });
+
   it('surfaces a failed deployment with its last error', async () => {
     mockFetch
       .mockImplementationOnce(() => Promise.resolve(jsonOk({ id: 'dep-2', state: 'pending' })))

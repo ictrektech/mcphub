@@ -1,0 +1,106 @@
+---
+title: 'Node Deployment Authentication'
+description: 'The bearer contract every MCP service must implement to be deployed onto a compute node'
+---
+
+A service deployed onto a V-Scheduler node is reachable over plain HTTP on the node's host port. MCPHub is the only legitimate caller, so the service itself must reject everyone else. This page is the contract you implement in the service image, and what MCPHub checks before it registers the deployment.
+
+## The contract
+
+MCPHub generates one random bearer token per deployment and passes it to the container in the deployment `config` object. The scheduler exposes that object as base64 JSON in `V_SCHEDULER_BACKEND_CONFIG_B64` — the deployment API accepts no environment variables, mounts, or commands, so this is the only channel.
+
+```json
+{
+  "mcphub": {
+    "auth": {
+      "version": 1,
+      "scheme": "bearer",
+      "header": "Authorization",
+      "token": "<43-character base64url>"
+    },
+    "service": "my-service",
+    "node": "node-a"
+  }
+}
+```
+
+Your service must:
+
+1. Decode `V_SCHEDULER_BACKEND_CONFIG_B64` and read `mcphub.auth.token`.
+2. Require `Authorization: Bearer <token>` on **every** `/mcp` request, comparing in constant time.
+3. Answer `401` when the header is missing or wrong. Do not return tool metadata in that response.
+4. Keep a health endpoint (for example `GET /healthz`) anonymous and free of capabilities.
+
+Read the token at startup (or lazily) from the environment — never bake it into the image.
+
+## Reference implementation
+
+Node.js, ~10 lines:
+
+```ts
+import { timingSafeEqual } from 'node:crypto';
+
+const cfg = JSON.parse(
+  Buffer.from(process.env.V_SCHEDULER_BACKEND_CONFIG_B64 || 'e30=', 'base64').toString('utf8'),
+);
+const TOKEN = cfg.mcphub?.auth?.token || '';
+
+export function requireMcphub(req, res, next) {
+  const got = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const ok =
+    TOKEN.length > 0 &&
+    got.length === TOKEN.length &&
+    timingSafeEqual(Buffer.from(got), Buffer.from(TOKEN));
+  if (!ok) return res.status(401).json({ error: 'unauthorized' });
+  next();
+}
+
+app.use('/mcp', requireMcphub);
+```
+
+Python (FastAPI):
+
+```python
+import base64, hmac, json, os
+from fastapi import Header, HTTPException
+
+def _token() -> str:
+    raw = base64.b64decode(os.environ.get("V_SCHEDULER_BACKEND_CONFIG_B64") or "e30=")
+    return ((json.loads(raw or b"{}").get("mcphub") or {}).get("auth") or {}).get("token") or ""
+
+def require_mcphub(authorization: str = Header(default="")) -> None:
+    got = authorization.removeprefix("Bearer ").strip()
+    expected = _token()
+    if not expected or not hmac.compare_digest(got, expected):
+        raise HTTPException(401, "unauthorized")
+```
+
+Mount it on the MCP router only, and keep the health route outside it.
+
+## What MCPHub checks
+
+After the scheduler reports `running` and before the service is registered, MCPHub sends two MCP `initialize` requests to `endpoint + mcpPath`:
+
+| Check | Expected | Meaning when it fails |
+| --- | --- | --- |
+| No `Authorization` header | `401` or `403` | The service accepted an anonymous request: no credential check exists |
+| `Authorization: Bearer <token>` | `2xx` with a JSON-RPC `result` | The injected token was rejected, or the path is not an MCP endpoint |
+
+Both must pass. Otherwise the deployment is rejected with `422 deployment-auth-unverified`, the container is removed again, and the error message names the failing check plus the snippet above.
+
+A service that never answers at all is reported separately — check that the image listens on `0.0.0.0`, that the container port matches, and that the MCP path is correct.
+
+## Where the token is visible
+
+The scheduler stores the deployment `config` object and echoes it back in `GET /backend-deployments`. A VOS administrator can therefore read the token. This protects the node port from every other caller on the network; it is not a secret from the platform operator. If that distinction matters, the service has to exchange a short-lived credential with MCPHub out of band instead.
+
+## Deployment lifecycle
+
+- Every deploy mints a new token. Redeploying a service replaces both the container and the credential.
+- The token is stored in MCPHub's `node-secrets` file (mode `0600`), not in the server configuration. The registered upstream carries only a `${MCP_DEPLOY_TOKEN_...}` placeholder, so `/api/servers` never exposes the value.
+- Undeploying removes the credential together with the container.
+- Stop/start keeps the token, because the container is restarted with the same deployment `config`.
+
+## Opting out
+
+The deploy form has a "Skip the credential check" switch. It is for a service that intentionally needs no authentication. The upstream is then registered without credentials, the deployment is audited with `auth: skipped`, and the node port is reachable by anyone on that network. Do not use it for anything else.

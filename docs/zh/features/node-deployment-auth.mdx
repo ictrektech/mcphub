@@ -1,0 +1,106 @@
+---
+title: '节点部署鉴权'
+description: '把 MCP 服务部署到算力节点时，服务必须实现的 Bearer 契约与 MCPHub 的检测方式'
+---
+
+部署到 V-Scheduler 节点上的服务，会通过节点的宿主机端口以明文 HTTP 暴露。唯一合法的调用方是 MCPHub，因此服务自己必须拒绝其他调用者。本页就是你在镜像里要实现的契约，以及 MCPHub 注册前会检查什么。
+
+## 契约
+
+MCPHub 为每次部署生成一个随机 Bearer 令牌，放在部署请求的 `config` 对象里。调度器把这个对象以 base64 JSON 注入容器环境变量 `V_SCHEDULER_BACKEND_CONFIG_B64`——部署 API 不接受任何环境变量、挂载或命令，这是唯一的传递通道。
+
+```json
+{
+  "mcphub": {
+    "auth": {
+      "version": 1,
+      "scheme": "bearer",
+      "header": "Authorization",
+      "token": "<43 字符 base64url>"
+    },
+    "service": "my-service",
+    "node": "node-a"
+  }
+}
+```
+
+服务必须做到：
+
+1. 解码 `V_SCHEDULER_BACKEND_CONFIG_B64`，取 `mcphub.auth.token`。
+2. 对**每一个** `/mcp` 请求要求 `Authorization: Bearer <token>`，并用恒定时间比较。
+3. 缺失或不匹配时返回 `401`，且不要在该响应里返回工具信息。
+4. 保留一个匿名健康端点（例如 `GET /healthz`），不要暴露任何能力。
+
+令牌从环境变量读取，不要写进镜像。
+
+## 参考实现
+
+Node.js，约 10 行：
+
+```ts
+import { timingSafeEqual } from 'node:crypto';
+
+const cfg = JSON.parse(
+  Buffer.from(process.env.V_SCHEDULER_BACKEND_CONFIG_B64 || 'e30=', 'base64').toString('utf8'),
+);
+const TOKEN = cfg.mcphub?.auth?.token || '';
+
+export function requireMcphub(req, res, next) {
+  const got = (req.headers.authorization || '').replace(/^Bearer\s+/i, '');
+  const ok =
+    TOKEN.length > 0 &&
+    got.length === TOKEN.length &&
+    timingSafeEqual(Buffer.from(got), Buffer.from(TOKEN));
+  if (!ok) return res.status(401).json({ error: 'unauthorized' });
+  next();
+}
+
+app.use('/mcp', requireMcphub);
+```
+
+Python（FastAPI）：
+
+```python
+import base64, hmac, json, os
+from fastapi import Header, HTTPException
+
+def _token() -> str:
+    raw = base64.b64decode(os.environ.get("V_SCHEDULER_BACKEND_CONFIG_B64") or "e30=")
+    return ((json.loads(raw or b"{}").get("mcphub") or {}).get("auth") or {}).get("token") or ""
+
+def require_mcphub(authorization: str = Header(default="")) -> None:
+    got = authorization.removeprefix("Bearer ").strip()
+    expected = _token()
+    if not expected or not hmac.compare_digest(got, expected):
+        raise HTTPException(401, "unauthorized")
+```
+
+只挂在 MCP 路由上，健康路由放在它外面。
+
+## MCPHub 检查什么
+
+调度器报告 `running` 之后、注册服务之前，MCPHub 会向 `endpoint + mcpPath` 发两条 MCP `initialize` 请求：
+
+| 检查 | 期望 | 不满足说明什么 |
+| --- | --- | --- |
+| 不带 `Authorization` | `401` 或 `403` | 服务接受了匿名请求：根本没做凭据校验 |
+| 带 `Authorization: Bearer <token>` | `2xx` 且含 JSON-RPC `result` | 注入的令牌被拒，或路径不是 MCP 端点 |
+
+两条都通过才注册。否则部署以 `422 deployment-auth-unverified` 被拒，容器会被重新删除，错误消息里会写明是哪一条没过，并附上上面的代码片段。
+
+完全无响应的服务单独报错——请检查镜像是否监听 `0.0.0.0`、容器端口是否填对、MCP 路径是否正确。
+
+## 令牌的可见范围
+
+调度器会保存部署的 `config` 对象，并在 `GET /backend-deployments` 中原样返回，因此 VOS 管理员可以读到该令牌。它防的是节点网络里的其他调用方，对平台管理员不算机密。如果这层区分对你重要，服务需要用带外方式向 MCPHub 换取短期凭据。
+
+## 部署生命周期
+
+- 每次部署都会生成新令牌，重新部署会同时替换容器和凭据。
+- 令牌保存在 MCPHub 的 `node-secrets` 文件（权限 `0600`），不写进服务配置。注册的上游只带 `${MCP_DEPLOY_TOKEN_...}` 占位符，因此 `/api/servers` 不会暴露真实值。
+- 撤销部署时，凭据随容器一起删除。
+- 暂停/启动不换令牌，因为容器使用的是同一份部署 `config`。
+
+## 跳过检测
+
+部署表单里有“跳过凭据检测”开关，只用于明确不需要鉴权的服务。开启后上游不带凭据注册，审计记录为 `auth: skipped`，并且节点端口对该网络内所有人可达。除此之外不要使用。
