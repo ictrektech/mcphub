@@ -23,8 +23,10 @@ class PackageTests(unittest.TestCase):
             manifest = yaml.safe_load((stage / 'manifest.yml').read_text())
             self.assertEqual({p['name'] for p in manifest['profiles']},
                              {p for s in compose['services'].values() for p in s['profiles']})
+            self.assertIn('amd-without-cuda', {p['name'] for p in manifest['profiles']})
             for service in compose['services'].values():
-                cpu = all(profile.endswith('-cpu') for profile in service['profiles'])
+                cpu = any(profile.endswith('-cpu') or profile.endswith('-without-cuda')
+                          for profile in service['profiles'])
                 self.assertEqual(service.get('runtime'), None if cpu else 'nvidia')
                 self.assertNotIn('privileged', service)
                 self.assertTrue(all('docker.sock' not in volume for volume in service['volumes']))

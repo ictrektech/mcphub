@@ -72,27 +72,27 @@ x-mcphub-gpu: &mcphub-gpu
 services:
   mcphub-amd-without-cuda:
     <<: *mcphub-base
-    profiles: ['amd-cpu']
+    profiles: ['amd-cpu', 'amd-without-cuda']
     image: ${MCPHUB_AMD_WITHOUT_CUDA_IMAGE}
   mcphub-arm-without-cuda:
     <<: *mcphub-base
-    profiles: ['arm-cpu']
+    profiles: ['arm-cpu', 'arm-without-cuda']
     image: ${MCPHUB_ARM_WITHOUT_CUDA_IMAGE}
   mcphub-amd:
     <<: *mcphub-gpu
-    profiles: ['amd-cuda']
+    profiles: ['amd-cuda', 'amd']
     image: ${MCPHUB_AMD_IMAGE}
   mcphub-arm:
     <<: *mcphub-gpu
-    profiles: ['arm-cuda']
+    profiles: ['arm-cuda', 'arm']
     image: ${MCPHUB_ARM_IMAGE}
   mcphub-l4t:
     <<: *mcphub-gpu
-    profiles: ['jetson-orin']
+    profiles: ['jetson-orin', 'l4t']
     image: ${MCPHUB_L4T_IMAGE}
   mcphub-thor-spark:
     <<: *mcphub-gpu
-    profiles: ['jetson-thor', 'dgx-spark']
+    profiles: ['jetson-thor', 'dgx-spark', 'thor-spark']
     image: ${MCPHUB_THOR_SPARK_IMAGE}
 
 networks:
