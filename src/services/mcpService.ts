@@ -3022,6 +3022,11 @@ export const getServersInfo = async (
         visibility: server.visibility,
         sharedWithUserGroups: server.sharedWithUserGroups,
         sharedWithUsers: server.sharedWithUsers,
+        // Node-origin metadata lets the dashboard label node-sourced services
+        // before their runtime info exists.
+        ...(server.nodeId ? { nodeId: server.nodeId } : {}),
+        ...(server.nodeName ? { nodeName: server.nodeName } : {}),
+        ...(server.nodeProfile ? { nodeProfile: server.nodeProfile } : {}),
         // Newly created servers that are enabled should appear as "connecting"
         // until the MCP client initialization completes. Disabled servers remain
         // in the "disconnected" state.
@@ -3163,6 +3168,10 @@ export const getServersInfo = async (
           instructions,
           owner,
           visibility,
+          // Read-only origin metadata for node-sourced services.
+          ...(serverConfig?.nodeId ? { nodeId: serverConfig.nodeId } : {}),
+          ...(serverConfig?.nodeName ? { nodeName: serverConfig.nodeName } : {}),
+          ...(serverConfig?.nodeProfile ? { nodeProfile: serverConfig.nodeProfile } : {}),
           status,
           error,
           tools: toolsWithEnabled,

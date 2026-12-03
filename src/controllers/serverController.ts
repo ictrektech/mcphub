@@ -1503,6 +1503,17 @@ export const toggleServer = async (req: Request, res: Response): Promise<void> =
       return;
     }
 
+    // Node-sourced services are infrastructure: only admins may start/stop them,
+    // even if ownership metadata would otherwise grant a non-admin manage rights.
+    // Regular users can still discover and invoke them per visibility rules.
+    if (existingServer.nodeId && !getRequestUser(req)?.isAdmin) {
+      res.status(403).json({
+        success: false,
+        message: 'Only administrators can start or stop node-sourced servers',
+      });
+      return;
+    }
+
     const result = await toggleServerStatus(existingServer.name, enabled);
     if (result.success) {
       // On disable, toggleServerStatus synchronously closes the server and

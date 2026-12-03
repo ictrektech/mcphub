@@ -2895,6 +2895,34 @@ describe('serverController - toggleServer (issue #938)', () => {
     expect(json).toHaveBeenCalledWith(expect.objectContaining({ success: true }));
   });
 
+  it('rejects non-admin toggles for node-sourced servers even when they own it', async () => {
+    mockServerDao.findById.mockResolvedValue({
+      name: 'target',
+      owner: 'bob',
+      nodeId: 'node-a',
+      nodeName: 'node-a',
+    });
+    const json = jest.fn();
+    const status = jest.fn().mockReturnThis();
+    const req = {
+      params: { name: 'target' },
+      body: { enabled: false },
+      user: { username: 'bob', isAdmin: false },
+    } as unknown as Request;
+    const res = { json, status } as unknown as Response;
+
+    await toggleServer(req, res);
+
+    expect(mockToggleServerStatus).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(403);
+    expect(json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        success: false,
+        message: 'Only administrators can start or stop node-sourced servers',
+      }),
+    );
+  });
+
   it('disabling a server broadcasts tools/prompts/resources and does not trigger a fleet-wide re-init', async () => {
     const { req, res, json } = makeReqRes(false);
 

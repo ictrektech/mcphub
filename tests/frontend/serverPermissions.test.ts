@@ -41,6 +41,28 @@ describe('canManageServer', () => {
   it('treats unauthenticated viewers as read-only', () => {
     expect(canManageServer(server, null)).toBe(false);
   });
+
+  it('keeps node-sourced servers admin-only even for their recorded owner', () => {
+    const nodeServer = {
+      name: 'gpu-tool@node-a',
+      owner: 'alice',
+      nodeId: 'node-a',
+      nodeName: 'node-a',
+    };
+
+    expect(
+      canManageServer(nodeServer, {
+        username: 'alice',
+        isAdmin: false,
+      }),
+    ).toBe(false);
+    expect(
+      canManageServer(nodeServer, {
+        username: 'admin',
+        isAdmin: true,
+      }),
+    ).toBe(true);
+  });
 });
 
 describe('server configuration installation permissions', () => {

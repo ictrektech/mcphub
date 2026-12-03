@@ -153,6 +153,8 @@
     "typeStreamableHttp": "Streamable HTTP",
     "typeOpenapi": "OpenAPI",
     "mcpApp": "MCP App — this server exposes interactive UI resources",
+    "nodeSource": "Node · {{name}}",
+    "nodeSourceTitle": "This MCP service runs on compute node {{name}}; only administrators can start, stop or deploy it",
     "visibility": "Visibility",
     "visibilityPrivateShort": "Private",
     "visibilityPrivate": "Private — only the owner and admins",

@@ -743,6 +743,12 @@ export interface ServerInfo {
   visibility?: ServerVisibility; // Carried over from ServerConfig so dataService.filterData can apply #817 visibility rules at runtime.
   sharedWithUserGroups?: string[];
   sharedWithUsers?: string[]; // Carried over for restricted user-sharing authorization.
+  // Read-only origin metadata for servers registered from a managed compute node.
+  // Exposed at the top level so the dashboard can label node-sourced services
+  // without revealing their connection configuration.
+  nodeId?: string;
+  nodeName?: string;
+  nodeProfile?: string;
   status: 'connected' | 'connecting' | 'disconnected' | 'oauth_required'; // Current connection status
   error: string | null; // Error message if any
   tools: Tool[]; // List of tools available on the server

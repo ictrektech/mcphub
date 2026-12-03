@@ -202,6 +202,8 @@ const ServerCard = ({
   const isMcpApp = serverExposesMcpApp(server);
   const enabled = server.enabled !== false;
   const canManage = canManageServer(server, auth.user);
+  // Node-sourced services are labelled so users know where they run.
+  const nodeSourceName = server.nodeName?.trim() || server.nodeId?.trim();
   // Reinstall is only available for stdio servers using npx or uvx
   const supportsReinstall =
     server.config?.command === 'npx' || server.config?.command === 'uvx';
@@ -530,6 +532,17 @@ const ServerCard = ({
                 >
                   {server.name}
                 </span>
+                {nodeSourceName && (
+                  <span
+                    className="hub-tag min-w-0"
+                    title={t('server.nodeSourceTitle', { name: nodeSourceName })}
+                    style={{ fontSize: 11 }}
+                  >
+                    <span className="truncate">
+                      {t('server.nodeSource', { name: nodeSourceName })}
+                    </span>
+                  </span>
+                )}
                 {displayedVersion && (
                   <span
                     className="hub-tag min-w-0"

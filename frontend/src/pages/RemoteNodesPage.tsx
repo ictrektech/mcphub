@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Navigate } from 'react-router-dom';
 import { apiDelete, apiGet, apiPost, apiPut } from '@/utils/fetchInterceptor';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -67,7 +68,8 @@ const emptyDeployForm = {
   name: '',
   image: '',
   port: '3000',
-  public: false,
+  // Node-sourced services default to public so regular users can call them.
+  public: true,
   allowUnauthenticated: false,
 };
 
@@ -134,7 +136,9 @@ const RemoteNodesPage: React.FC = () => {
         name: entry.name.trim(),
         image: entry.image.trim(),
         containerPort: Number(entry.port) || 3000,
-        ...(entry.public ? { visibility: 'public' } : {}),
+        // Explicit either way: the form default is public, and unchecking it
+        // must really persist a private service.
+        visibility: entry.public ? 'public' : 'private',
         ...(entry.allowUnauthenticated ? { allowUnauthenticated: true } : {}),
       },
     );
@@ -171,8 +175,17 @@ const RemoteNodesPage: React.FC = () => {
     setLifecycleLoading((current) => ({ ...current, [key]: '' }));
   };
 
+  // Node management is admin-only: regular users must not see the page at all,
+  // even when they reach it by URL. The sidebar link is already hidden.
+  if (auth.loading) {
+    return (
+      <div className="flex items-center justify-center py-10" style={{ color: 'var(--hub-ink-3)' }}>
+        {t('app.loading')}
+      </div>
+    );
+  }
   if (!auth.user?.isAdmin) {
-    return <div className="hub-card p-6 text-center" style={{ color: 'var(--hub-err)' }}>{t('users.adminRequired')}</div>;
+    return <Navigate to="/" replace />;
   }
 
   const resetForm = () => {

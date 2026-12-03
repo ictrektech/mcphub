@@ -755,10 +755,12 @@ export const deployNodeServer = async (req: Request, res: Response): Promise<voi
       throw new RemoteNodeError('containerPort must be an integer in 1-65535', 400);
     }
     const mcpPath = (String(body.mcpPath ?? '/mcp').trim() || '/mcp').replace(/\/+$/, '') || '/mcp';
-    const visibility: ServerVisibility | undefined =
-      body.visibility === 'public' || body.visibility === 'group'
+    // Node-sourced services default to public: every authenticated user may
+    // discover and call them, while deploy/start/stop stays admin-only.
+    const visibility: ServerVisibility =
+      body.visibility === 'private' || body.visibility === 'group'
         ? (body.visibility as ServerVisibility)
-        : undefined;
+        : 'public';
     // Escape hatch for a service that knowingly does not implement the bearer
     // contract. The deployment is audited and registered without credentials,
     // so the exposure is explicit instead of silent.
@@ -924,7 +926,7 @@ export const deployNodeServer = async (req: Request, res: Response): Promise<voi
       // The file DAO defaults the owner to 'admin', which VOS mode never
       // provisions, so omitting this would silently drop the credential.
       ...(deployOwner ? { owner: deployOwner } : {}),
-      ...(visibility ? { visibility } : {}),
+      visibility,
       ...credentialFields,
     });
 

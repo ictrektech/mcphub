@@ -355,6 +355,10 @@ export interface Server {
   version?: string;
   owner?: string;
   visibility?: 'private' | 'group' | 'public';
+  // Read-only origin metadata when the server is registered from a compute node.
+  nodeId?: string;
+  nodeName?: string;
+  nodeProfile?: string;
   status: ServerStatus;
   error?: string;
   recovery?: { attempts: number; lastAttemptAt?: number; nextAttemptAt?: number };
