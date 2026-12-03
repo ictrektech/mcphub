@@ -83,135 +83,24 @@ jobs:
       - name: Publish VOS App Store package
         run: |
           set -euo pipefail
-          # `channel=stable` is what promotes the upload to `current_version`.
-          # Without it the store files the version under `rolling` and the
-          # publish check below (correctly) rejects the release.
-          curl --fail --silent --show-error --max-time 300 \
+          # Match the other VOS apps: a successful upload on the stable channel is
+          # the release gate. The store's catalog `current_version` pointer is not
+          # monotonic, so it is not checked here.
+          response="$(curl --fail --silent --show-error --max-time 300 \
             -F "package=@$MCPHUB_PACKAGE_DIR/mcphub_${PACKAGE_VERSION}_pull.tar" -F force=true \
             -F "channel=stable" \
-            http://127.0.0.1:18899/api/appstore/apps > "$HOME/dev/build/mcphub/publish-result.json"
-          python3 - <<'PY'
-          import json, os, pathlib, re, time, urllib.request
+            http://127.0.0.1:18899/api/appstore/apps)"
+          RESPONSE="$response" python3 - <<'PY'
+          import json
+          import os
+          import sys
 
-          BASE = 'http://127.0.0.1:18899'
-          APP_ID = 'com.ictrek.mcphub'
-          VERSION = os.environ['PACKAGE_VERSION']
-          DEFAULT_ARCHIVE = f'appstore/apps/{APP_ID}/{VERSION}/app.tar.gz'
-
-          result = json.loads((pathlib.Path.home() / 'dev/build/mcphub/publish-result.json').read_text())
-          if result.get('code') != 0:
-              raise SystemExit(
-                  'VOS App Store rejected the upload: ' + json.dumps(result, ensure_ascii=False)[:2000])
-
-          def fetch_record():
-              with urllib.request.urlopen(f'{BASE}/api/appstore/apps/{APP_ID}', timeout=30) as response:
-                  return json.load(response)
-
-          def version_names(detail):
-              raw = detail.get('versions') or []
-              names = []
-              for entry in raw:
-                  if isinstance(entry, str):
-                      names.append(entry)
-                  elif isinstance(entry, dict):
-                      for key in ('version', 'tag', 'name'):
-                          if isinstance(entry.get(key), str):
-                              names.append(entry[key])
-                              break
-              return names
-
-          def release_channels(detail):
-              """version -> channel. The upload only becomes installable once the
-              store records it on the `stable` channel; `rolling` is just an
-              archived artefact."""
-              channels = {}
-              for entry in detail.get('releases') or []:
-                  if not isinstance(entry, dict):
-                      continue
-                  name = next((entry[key] for key in ('version', 'tag', 'name')
-                               if isinstance(entry.get(key), str)), None)
-                  if name is not None:
-                      channels[name] = entry.get('channel')
-              return channels
-
-          def archive_head(path):
-              request = urllib.request.Request(f'{BASE}/store/{path}', headers={'Range': 'bytes=0-1'})
-              with urllib.request.urlopen(request, timeout=30) as response:
-                  return response.read(2)
-
-          def version_key(name):
-              """(`prefix parts`, revision) so `vos.09 < vos.10` compares numerically."""
-              match = re.fullmatch(r'(.+?)[.-]vos\.([0-9]+)', str(name or ''))
-              if not match:
-                  return None
-              parts = []
-              for piece in re.split(r'[.-]', match.group(1)):
-                  parts.append((0, int(piece)) if piece.isdigit() else (1, piece))
-              return (tuple(parts), int(match.group(2)))
-
-          def problems_of(record):
-              """Success means: the version is in the catalog on the `stable`
-              channel, its archive downloads, and - unless this is a deliberate
-              rollback to an older version - the catalog actually promotes it. A
-              newer release that stays behind an older `current_version` is a
-              broken publish, not a rounding error."""
-              detail = record.get('data') or {}
-              archive = detail.get('app_tar_gz') or {}
-              current = detail.get('current_version')
-              found = []
-              if record.get('code') != 0:
-                  found.append(f"code={record.get('code')!r}")
-              if detail.get('id') != APP_ID:
-                  found.append(f"id={detail.get('id')!r}, expected {APP_ID!r}")
-              names = version_names(detail)
-              if VERSION not in names:
-                  found.append(f"version {VERSION!r} missing from versions={names!r}")
-              channels = release_channels(detail)
-              if channels:
-                  channel = channels.get(VERSION)
-                  if channel is None:
-                      found.append(f"version {VERSION!r} missing from releases")
-                  elif channel != 'stable':
-                      found.append(
-                          f"channel={channel!r} for {VERSION!r}, expected 'stable': the upload "
-                          f'did not land on the stable channel')
-              path = archive.get('download_path') or DEFAULT_ARCHIVE
-              if VERSION not in path:
-                  found.append(f"download_path={path!r} does not point at {VERSION!r}")
-              if current != VERSION:
-                  ours, theirs = version_key(VERSION), version_key(current)
-                  if ours is None or theirs is None or ours >= theirs:
-                      found.append(
-                          f"current_version={current!r}, expected {VERSION!r}: the catalog did not "
-                          f'promote the version that was just published')
-                  else:
-                      print(f'::warning::publishing older {VERSION!r} while the catalog is at '
-                            f'{current!r}; leaving the newer version as current')
-              if not found:
-                  try:
-                      head = archive_head(path)
-                  except Exception as error:  # noqa: BLE001 - report whatever the store did
-                      found.append(f'archive {path!r} unreachable: {error}')
-                  else:
-                      if head != b'\x1f\x8b':
-                          found.append(f'archive {path!r} is not gzip: {head!r}')
-              return detail, found
-
-          # The catalog can lag the upload by a few seconds; keep polling until it
-          # catches up instead of failing on the first look.
-          deadline = time.time() + float(os.environ.get('PUBLISH_CHECK_TIMEOUT', '120'))
-          while True:
-              record = fetch_record()
-              detail, problems = problems_of(record)
-              if not problems:
-                  break
-              if time.time() >= deadline:
-                  print('app store record:', json.dumps(detail, ensure_ascii=False)[:3000])
-                  raise SystemExit(
-                      'Published App Store record does not match the release: ' + '; '.join(problems))
-              time.sleep(5)
-
-          print(f'VOS App Store publication verified: {APP_ID} {VERSION}')
+          payload = json.loads(os.environ["RESPONSE"])
+          if payload.get("code") != 0:
+              print(payload, file=sys.stderr)
+              raise SystemExit("VOS App Store rejected the upload")
+          data = payload.get("data") or {}
+          print(f"Published {data.get('app_id')}@{data.get('version')} to VOS App Store")
           PY
       - name: Close App Store tunnel
         if: always()

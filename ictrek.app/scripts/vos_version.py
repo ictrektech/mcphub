@@ -1,4 +1,4 @@
-"""Resolve VOS revisions against the upstream version in UPSTREAM_VERSION."""
+"""Validate and bump the VOS package version (plain semver)."""
 
 from pathlib import Path
 import re
@@ -6,43 +6,38 @@ import sys
 
 
 APP_DIR = Path(__file__).resolve().parents[1]
-UPSTREAM_VERSION = (APP_DIR / "UPSTREAM_VERSION").read_text().strip()
-UPSTREAM_PATTERN = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?"
+SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
-def split_version(version):
-    match = re.fullmatch(r"(.+?)([.-])vos\.([0-9]+)", version)
+def parse(version):
+    match = SEMVER.fullmatch(version)
     if not match:
-        raise ValueError(f"invalid VOS version: {version}")
-    prefix, separator, revision = match.groups()
-    if not re.fullmatch(UPSTREAM_PATTERN, prefix) or separator != ("." if "-" in prefix else "-"):
-        raise ValueError(f"invalid VOS version: {version}")
-    if not re.fullmatch(r"(?:0[1-9]|[1-9][0-9]+)", revision):
-        raise ValueError(f"invalid VOS revision: {revision}")
-    return prefix, int(revision)
+        raise ValueError(f"invalid semver version: {version}")
+    return tuple(int(part) for part in match.groups())
 
 
-def next_version(current, upstream):
-    if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", current):
-        revision = 1
-    else:
-        prefix, previous = split_version(current)
-        revision = previous + 1 if prefix == upstream else 1
-    separator = "." if "-" in upstream else "-"
-    return f"{upstream}{separator}vos.{revision:02d}"
+def next_version(current, part="patch"):
+    major, minor, patch = parse(current)
+    if part == "major":
+        return f"{major + 1}.0.0"
+    if part == "minor":
+        return f"{major}.{minor + 1}.0"
+    if part == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise ValueError(f"invalid bump: {part}")
 
 
 def main():
-    if not re.fullmatch(UPSTREAM_PATTERN, UPSTREAM_VERSION):
-        raise ValueError(f"invalid upstream version: {UPSTREAM_VERSION}")
-    if sys.argv[1:] == ["next"]:
-        print(next_version((APP_DIR / "VERSION").read_text().strip(), UPSTREAM_VERSION))
-    elif len(sys.argv) == 3 and sys.argv[1] == "check":
-        prefix, _ = split_version(sys.argv[2])
-        if prefix != UPSTREAM_VERSION:
-            raise ValueError(f"VOS version must follow upstream {UPSTREAM_VERSION}")
+    args = sys.argv[1:]
+    current = (APP_DIR / "VERSION").read_text().strip()
+    if args == ["next"]:
+        print(next_version(current))
+    elif len(args) == 2 and args[0] == "next":
+        print(next_version(current, args[1]))
+    elif len(args) == 2 and args[0] == "check":
+        parse(args[1])
     else:
-        raise ValueError("usage: vos_version.py next | check VERSION")
+        raise ValueError("usage: vos_version.py next [patch|minor|major] | check VERSION")
 
 
 if __name__ == "__main__":

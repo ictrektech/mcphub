@@ -4,15 +4,16 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 version_file="$root/ictrek.app/VERSION"
 mode="${1:-patch}"
-[[ "$#" -le 1 && ( "$mode" == patch || "$mode" == --dry-run ) ]] || {
-  echo "Usage: $0 [patch|--dry-run]" >&2
+[[ "$#" -le 1 && ( "$mode" == patch || "$mode" == minor || "$mode" == major || "$mode" == --dry-run ) ]] || {
+  echo "Usage: $0 [patch|minor|major|--dry-run]" >&2
   exit 1
 }
-version="$(python3 "$root/ictrek.app/scripts/vos_version.py" next)"
 if [[ "$mode" == --dry-run ]]; then
+  version="$(python3 "$root/ictrek.app/scripts/vos_version.py" next patch)"
   printf '%s\n' "$version"
   exit 0
 fi
+version="$(python3 "$root/ictrek.app/scripts/vos_version.py" next "$mode")"
 trigger="vos-mcphub-v${version}"
 public_tag="v${version}"
 cd "$root"

@@ -176,10 +176,12 @@ def main() -> None:
     parser.add_argument("--version", default=os.getenv("PACKAGE_VERSION", ""))
     args = parser.parse_args()
     version = args.version or (ROOT / "VERSION").read_text().strip()
-    from vos_version import UPSTREAM_VERSION, split_version
+    from vos_version import parse
 
-    if split_version(version)[0] != UPSTREAM_VERSION:
-        raise SystemExit(f"VOS version must follow upstream {UPSTREAM_VERSION}")
+    try:
+        parse(version)
+    except ValueError as error:
+        raise SystemExit(str(error))
     print(f"[INFO] Package version: {version}")
     print("[INFO] Image source: pull")
     feishu = Feishu()
