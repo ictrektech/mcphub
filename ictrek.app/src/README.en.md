@@ -6,6 +6,10 @@ Servers default to private. Public servers require authentication; use explicit 
 
 Choose the CPU profile unless a local stdio server needs GPU access. NVIDIA profiles expose drivers but do not supply CUDA/PyTorch or guarantee L4T/Thor dependency compatibility. The app does not mount the host Docker socket or run Docker-in-Docker. Deploy Docker-only MCPs separately and connect over HTTP/SSE.
 
+## Offline startup
+
+Once installation has completed and the images are present locally, booting or restarting the app offline reuses those images without contacting the external registry; on cold boot Docker recreates the runtime directory without waiting for the platform to create it first.
+
 Settings and caches persist in the app's data directory. Back it up, including credential encryption keys, before upgrade. Private visibility is not process/filesystem isolation; install local command servers only from trusted sources.
 
 The interface follows VOS language by default. Use the language menu to choose English or Chinese explicitly, or return to automatic following. Platform language changes apply without reloading the page.

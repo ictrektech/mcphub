@@ -1,4 +1,12 @@
 # VOS adaptation: dashboard and local stdio runners share one application container.
+# Match the VOS runtime bind before platform injection. /run is empty after reboot.
+x-mcphub-runtime: &mcphub-runtime
+  type: bind
+  source: /var/run/vos/apps/com.ictrek.mcphub
+  target: /var/run/vos/apps/com.ictrek.mcphub
+  bind:
+    create_host_path: true
+
 x-mcphub-env: &mcphub-env
   NODE_ENV: production
   BASE_PATH: /app/com.ictrek.mcphub
@@ -14,6 +22,7 @@ x-mcphub-env: &mcphub-env
 
 x-mcphub-base: &mcphub-base
   restart: unless-stopped
+  pull_policy: missing
   init: true
   stop_grace_period: 30s
   security_opt: ['no-new-privileges:true']
@@ -32,6 +41,7 @@ x-mcphub-base: &mcphub-base
     - '${VOS_MCPHUB_NODE_OPS_PORT:-31890}:31890'
     - '${VOS_MCPHUB_NODE_DATA_TLS_PORT:-31891}:31891'
   volumes:
+    - *mcphub-runtime
     - ${VOS_APP_STORAGE_PATH}/data:/app/data
   networks:
     vos_default:
@@ -58,6 +68,7 @@ x-mcphub-base: &mcphub-base
       ]
     interval: 30s
     timeout: 10s
+    start_interval: 1s
     start_period: 60s
     retries: 3
 
