@@ -8,22 +8,43 @@ mode="${1:-patch}"
   echo "Usage: $0 [patch|minor|major|--dry-run]" >&2
   exit 1
 }
+# A reverted release leaves its git tags behind while VERSION rolls back, so
+# the naive "next patch" can collide with an existing tag. Skip taken numbers
+# until the trigger and public tags are free on both the local repo and origin.
+tag_taken() {
+  git show-ref --verify --quiet "refs/tags/$1" && return 0
+  [[ -n "$(git ls-remote --tags origin "refs/tags/$1")" ]]
+}
+
+bump_version() {
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from vos_version import next_version; print(next_version(sys.argv[2], sys.argv[3]))' \
+    "$root/ictrek.app/scripts" "$1" "$2"
+}
+
+next_free_version() {
+  local version trigger public_tag tries=0
+  local part="$mode"
+  [[ "$part" == --dry-run ]] && part=patch
+  version="$(python3 "$root/ictrek.app/scripts/vos_version.py" next "$part")"
+  while (( tries++ < 20 )); do
+    trigger="vos-mcphub-v${version}"
+    public_tag="v${version}"
+    tag_taken "$trigger" || tag_taken "$public_tag" || { printf '%s\n' "$version"; return 0; }
+    version="$(bump_version "$version" "$part")"
+  done
+  echo "no free version found after 20 bumps" >&2
+  return 1
+}
+
+cd "$root"
 if [[ "$mode" == --dry-run ]]; then
-  version="$(python3 "$root/ictrek.app/scripts/vos_version.py" next patch)"
-  printf '%s\n' "$version"
+  next_free_version
   exit 0
 fi
-version="$(python3 "$root/ictrek.app/scripts/vos_version.py" next "$mode")"
+[[ -z "$(git status --porcelain)" ]] || { echo "worktree is not clean" >&2; exit 1; }
+version="$(next_free_version)"
 trigger="vos-mcphub-v${version}"
 public_tag="v${version}"
-cd "$root"
-[[ -z "$(git status --porcelain)" ]] || { echo "worktree is not clean" >&2; exit 1; }
-for release_tag in "$trigger" "$public_tag"; do
-  git show-ref --verify --quiet "refs/tags/$release_tag" && { echo "tag exists: $release_tag" >&2; exit 1; }
-done
-branch="$(git symbolic-ref --quiet --short HEAD)"
-remote_tags="$(git ls-remote --tags origin "refs/tags/${trigger}" "refs/tags/${public_tag}")"
-[[ -z "$remote_tags" ]] || { echo "release tag already exists on origin" >&2; exit 1; }
 printf '%s\n' "$version" > "$version_file"
 git add ictrek.app/VERSION
 git commit -m "chore: release VOS mcphub ${version}"
