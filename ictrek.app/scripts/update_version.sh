@@ -17,7 +17,9 @@ tag_taken() {
 }
 
 bump_version() {
-  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from vos_version import next_version; print(next_version(sys.argv[2], sys.argv[3]))' \
+  # PYTHONDONTWRITEBYTECODE keeps the version probe from littering __pycache__
+  # into a worktree the release flow requires to stay clean.
+  PYTHONDONTWRITEBYTECODE=1 python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from vos_version import next_version; print(next_version(sys.argv[2], sys.argv[3]))' \
     "$root/ictrek.app/scripts" "$1" "$2"
 }
 
@@ -42,6 +44,7 @@ if [[ "$mode" == --dry-run ]]; then
   exit 0
 fi
 [[ -z "$(git status --porcelain)" ]] || { echo "worktree is not clean" >&2; exit 1; }
+branch="$(git symbolic-ref --quiet --short HEAD)"
 version="$(next_free_version)"
 trigger="vos-mcphub-v${version}"
 public_tag="v${version}"
