@@ -6,6 +6,8 @@ permissions:
   contents: write
 jobs:
   release:
+    outputs:
+      store_version: ${{ steps.store_version.outputs.version }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -75,38 +77,28 @@ jobs:
           git push origin "v${PACKAGE_VERSION}"
           gh release create "v${PACKAGE_VERSION}" "$MCPHUB_PACKAGE_DIR/mcphub_${PACKAGE_VERSION}_pull.tar" \
             --verify-tag --latest --title "v${PACKAGE_VERSION}" --notes-file "$HOME/dev/build/mcphub/release-notes.md"
-      - name: Open approved App Store tunnel
-        env:
-          APPSTORE_IP: ${{ secrets.APPSTORE_IP }}
-          APPSTORE_TOKEN: ${{ secrets.APPSTORE_TOKEN }}
-        run: bash ictrek.app/scripts/appstore_tunnel.sh open
-      - name: Publish VOS App Store package
-        run: |
-          set -euo pipefail
-          # Match the other VOS apps: a successful upload on the stable channel is
-          # the release gate. The store's catalog `current_version` pointer is not
-          # monotonic, so it is not checked here.
-          response="$(curl --fail --silent --show-error --max-time 300 \
-            -F "package=@$MCPHUB_PACKAGE_DIR/mcphub_${PACKAGE_VERSION}_pull.tar" -F force=true \
-            -F "channel=stable" \
-            http://127.0.0.1:18899/api/appstore/apps)"
-          RESPONSE="$response" python3 - <<'PY'
-          import json
-          import os
-          import sys
-
-          payload = json.loads(os.environ["RESPONSE"])
-          if payload.get("code") != 0:
-              print(payload, file=sys.stderr)
-              raise SystemExit("VOS App Store rejected the upload")
-          data = payload.get("data") or {}
-          print(f"Published {data.get('app_id')}@{data.get('version')} to VOS App Store")
-          PY
-      - name: Close App Store tunnel
-        if: always()
-        env:
-          APPSTORE_IP: ${{ secrets.APPSTORE_IP }}
-        run: bash ictrek.app/scripts/appstore_tunnel.sh close
       - name: Remove temporary Feishu credentials
         if: always()
         run: rm -f "$HOME/.feishu.components.json"
+      - name: Pass the release version to the store
+        id: store_version
+        run: |
+          version="${GITHUB_REF_NAME#vos-mcphub-v}"
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+  appstore:
+    needs: release
+    environment: vos-appstore
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Verify and publish the GitHub package to apps-prod
+        uses: ictrektech/V-Scheduler/.github/actions/publish-vos@46f05dea5388406be604d2262d23546bf79807d1
+        with:
+          app-id: com.ictrek.mcphub
+          version: ${{ needs.release.outputs.store_version }}
+          store-url: ${{ secrets.VOS_APPSTORE_URL }}
+          username: ${{ secrets.VOS_CONSOLE_USERNAME }}
+          password: ${{ secrets.VOS_CONSOLE_PASSWORD }}
