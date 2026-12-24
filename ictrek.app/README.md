@@ -101,7 +101,7 @@ bash ictrek.app/scripts/update_version.sh patch
 
 The VOS package version is plain semver (`X.Y.Z`), independent of the upstream tag, matching the other VOS apps. After merging an official release from `samanhappy/mcphub`, set `ictrek.app/UPSTREAM_VERSION` to its tag without `v` for reference only. `update_version.sh patch|minor|major` bumps `ictrek.app/VERSION`; `--dry-run` previews the next patch. The installed package supplies the dashboard version through `MCPHUB_VOS_VERSION` and `GET /app/com.ictrek.mcphub/config` exposes it as `data.version`. The release workflow treats a successful stable-channel upload as the publication gate and does not require the App Store catalog's `current_version` pointer to advance.
 
-The release workflow resolves images from the exact `mcphub` column in all six sheets, creates a pull package, publishes a public release, and sends the archive to the VOS App Store directly via Console OIDC. Generated package files are under `~/dev/build/mcphub/ictrek.app`; `MCPHUB_PACKAGE_DIR` can select another build-directory location. The package has no dependency on PGV or V-Scheduler. Runtime credentials, settings, caches and personal credential key files live under the VOS application's data mount; preserve that directory during upgrade.
+The release workflow resolves images from the exact `mcphub` column in all six sheets, creates a pull package, publishes a public release, and sends the archive through the central VOS publisher. Generated package files are under `~/dev/build/mcphub/ictrek.app`; `MCPHUB_PACKAGE_DIR` can select another build-directory location. The package has no dependency on PGV or V-Scheduler. Runtime credentials, settings, caches and personal credential key files live under the VOS application's data mount; preserve that directory during upgrade.
 
 A successful source build or package test is not a published release or device installation. Validate actual VOS login, account switching, page routing and representative MCP calls on the target device before claiming end-to-end support. GPU execution additionally needs a real device-specific MCP workload test.
 
@@ -119,12 +119,8 @@ It checks administrator/member separation, default private access, public invoca
 
 The API Integration Guide links to a bundled bilingual complete API reference: [English](../docs/vos-api-reference.en.md) · [中文](../docs/vos-api-reference.zh.md). It documents VOS management authentication separately from MCP user Keys, complete Key creation/update/rotation/revocation semantics, personal upstream bindings, native REST operations and transport schemas. Documentation changes ship with the next application release; no new image is published for this documentation update.
 
-## Store publication via Console
-
-After the GitHub release, the separate `appstore` job uses V-Scheduler's pinned publisher. Restrict the `vos-appstore` environment to the trusted release branch and this app's trigger tags. Set the direct asset manager origin `VOS_APPSTORE_URL` (scheme, host and port only) and the Console login `VOS_CONSOLE_USERNAME` and `VOS_CONSOLE_PASSWORD` in that environment.
-
-The job verifies the GitHub digest and manifest ID `com.ictrek.mcphub`, publishes to `apps-prod` on `stable` via OIDC, then checks the version and downloaded bytes. If publication fails, check the store before retrying only the failed job. Existing versions are never overwritten.
-
 ## Immediate VOS publication
+
+The release administrator configures `VOS_DISPATCH_TOKEN` in the restricted `vos-appstore` environment. Store credentials stay exclusively in `ictrektech/vos-publisher`.
 
 The release workflow submits the release digest to the central publisher and waits for the stable download to match the packaged bytes. Check the appstore job for the delivery link. If it fails, retry the failed job for the same release. Developers need no local dispatch credentials or central repository access.
